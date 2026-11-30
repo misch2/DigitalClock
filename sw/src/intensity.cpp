@@ -26,6 +26,7 @@ void initLightSensor() {
 }
 
 int last_intensity = -1;
+
 void setAutoIntensity(tm rtcTime) {
   float lux = lightMeter.readLightLevel();
   // Serial.printf("Light: %.2f lux\n", lux);

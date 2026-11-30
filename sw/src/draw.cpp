@@ -83,7 +83,9 @@ void drawSymbol(int symbolFontOffset, int pos) {
   }
 };
 
-void drawMinusSign(int pos) { drawSymbol(FONT_CHAR_MINUS_OFFSET, pos); };
+void drawMinusSign(int pos) {
+  drawSymbol(FONT_CHAR_MINUS_OFFSET, pos);
+};
 
 void drawTime(tm rtcTime) {
   // Serial.printf("Displaying RTC time: %02d:%02d:%02d\n", rtcTime.tm_hour, rtcTime.tm_min, rtcTime.tm_sec);

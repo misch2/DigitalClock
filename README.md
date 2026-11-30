@@ -24,6 +24,14 @@ The software is not very complex. Most of the code only takes care of mapping th
 
 The prototype was tested on ESP32 and the production version runs on ESP8266 because I wanted to finally use it for something that doesn't require computing power.
 
+The clock retries its saved Wi-Fi in the background. Once it has set the time,
+it continues displaying it through outages. NTP and ArduinoOTA resume when
+Wi-Fi has an IP again.
+
+The setup portal opens on first boot with no saved credentials. With saved
+credentials, a cold boot that cannot connect for 45 seconds offers the setup
+portal once for 60 seconds. The clock then keeps retrying its saved network.
+
 ## Display content
 
 * `88:88:88` in full brightness

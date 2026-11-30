@@ -37,4 +37,6 @@ String resetReasonAsString() {
 #endif
 };
 
-void logResetReason() { DEBUG_PRINT("Reset reason: %s", resetReasonAsString().c_str()); }
+void logResetReason() {
+  DEBUG_PRINT("Reset reason: %s", resetReasonAsString().c_str());
+}

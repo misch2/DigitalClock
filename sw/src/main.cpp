@@ -8,6 +8,9 @@
 // #include <SPI.h>
 #include <Timemark.h>
 #include <WiFiManager.h>
+#include <device_connection_state.h>
+
+#include <atomic>
 
 #include "common/secrets.h"
 #include "display.h"
@@ -38,7 +41,11 @@ MD_MAX72XX mx = MD_MAX72XX(HARDWARE_TYPE, CS_PIN, NUM_DEVICES);
 #endif
 
 WiFiManager wifiManager;
-WiFiClient wifiClient;
+constexpr uint32_t WIFI_RETRY_MS = 15 * SECONDS_TO_MILLIS;
+constexpr uint32_t WIFI_SETUP_DELAY_MS = 45 * SECONDS_TO_MILLIS;
+DeviceNetwork::WifiRetry wifiRetry(WIFI_RETRY_MS);
+uint32_t wifiStartedAt = 0;
+bool wifiSetupHandled = false;
 #if defined(SYSLOG_SERVER)
 WiFiUDP udpClient;
 Syslog syslog(udpClient, SYSLOG_SERVER, SYSLOG_PORT, SYSLOG_MYHOSTNAME, SYSLOG_MYAPPNAME, LOG_KERN);
@@ -46,29 +53,76 @@ Syslog syslog(udpClient, SYSLOG_SERVER, SYSLOG_PORT, SYSLOG_MYHOSTNAME, SYSLOG_M
 
 time_t lastTimeSeconds = 0;
 bool timeIsSyncedToNTP = false;
+std::atomic<bool> ntpSyncPending{false};
 Timemark halfSecondIndicator(500 * MILLIS);
 Timemark outOfSyncTimer(6 * HOURS_TO_MILLIS);
 
 int lastButtonState = LOW;
+
 enum clock_mode_t { MODE_NORMAL, MODE_TEST, MODE_SCROLL_DIGITS };
+
 clock_mode_t mode = MODE_NORMAL;
 clock_mode_t lastMode = MODE_NORMAL;
 int modeScrollDigits_offset = 0;
 
-void cbSyncTimeESP32(struct timeval *tv) {  // callback function to show when NTP was synchronized
-  DEBUG_PRINT("NTP time synchronized to %s", NTP_SERVER);
-  timeIsSyncedToNTP = true;
-  outOfSyncTimer.start();
+void startWiFiSetup(unsigned long timeoutSeconds) {
+  wifiSetupHandled = true;
+  wifiManager.setConfigPortalTimeout(timeoutSeconds);
+  wifiManager.startConfigPortal();
 }
 
-void cbSyncTimeESP8266(bool from_sntp) {  // callback function to show when NTP was synchronized
-  if (from_sntp) {
-    DEBUG_PRINT("NTP time synchronized to %s", NTP_SERVER);
-    timeIsSyncedToNTP = true;
-    outOfSyncTimer.start();
+void startWiFi() {
+  wifiManager.setHostname(HOSTNAME);
+  wifiManager.setConfigPortalBlocking(false);
+  wifiManager.setConnectTimeout(WIFI_RETRY_MS / SECONDS_TO_MILLIS);
+#if defined(ESP32)
+  WiFi.setHostname(HOSTNAME);
+#endif
+  WiFi.mode(WIFI_STA);
+#if defined(ESP8266)
+  WiFi.hostname(HOSTNAME);
+#endif
+  WiFi.setAutoReconnect(true);
+  wifiStartedAt = millis();
+  wifiRetry.started(wifiStartedAt);
+  if (wifiManager.getWiFiIsSaved()) {
+    WiFi.begin();
   } else {
-    DEBUG_PRINT("NTP time synchronized to local time");
-  };
+    startWiFiSetup(0);
+  }
+}
+
+bool serviceWiFi() {
+  if (wifiManager.getConfigPortalActive()) {
+    wifiManager.process();
+  }
+  const uint32_t now = millis();
+  const bool ready = WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
+  const auto change = wifiRetry.observe(now, ready);
+  if (change == DeviceNetwork::WifiChange::READY) {
+    if (wifiManager.getConfigPortalActive()) {
+      wifiManager.stopConfigPortal();
+    }
+    wifiSetupHandled = true;
+    ArduinoOTA.begin();
+    configTzTime(TIMEZONE, NTP_SERVER);
+    Serial.println("Wi-Fi ready. Starting NTP and OTA");
+  } else if (change == DeviceNetwork::WifiChange::LOST) {
+    ArduinoOTA.end();
+    Serial.println("Wi-Fi lost. Retrying saved network");
+  }
+
+  if (!ready && !wifiManager.getConfigPortalActive()) {
+    if (!wifiSetupHandled && uint32_t(now - wifiStartedAt) >= WIFI_SETUP_DELAY_MS) {
+      startWiFiSetup(60);
+    } else if (wifiRetry.mayRetry(now)) {
+      wifiRetry.started(now);
+      if (!WiFi.reconnect()) {
+        WiFi.begin();
+      }
+    }
+  }
+  return ready;
 }
 
 void setupHelperForPinsAndSegments() {
@@ -165,7 +219,9 @@ void setup() {
   if (!mx.begin()) {
     DEBUG_PRINT("MD_MAX72XX initialization failed");
     // halt the program
-    while (1) delay(1000);
+    while (1) {
+      delay(1000);
+    }
   };
 
   mx.control(MD_MAX72XX::INTENSITY, MAX_INTENSITY);
@@ -175,16 +231,9 @@ void setup() {
 
   displayTextWiFi();
 
-  wifiManager.setHostname(HOSTNAME);
-  wifiManager.setConnectRetries(3);
-  wifiManager.setConnectTimeout(15);            // 15 seconds
-  wifiManager.setConfigPortalTimeout(10 * 60);  // Stay 10 minutes max in the AP web portal, then reboot
-  wifiManager.autoConnect();
-
   logResetReason();
 
   ArduinoOTA.setHostname(HOSTNAME);
-  ArduinoOTA.begin();
   ArduinoOTA.onStart([]() {
     DEBUG_PRINT("OTA Start");
     displayTextOTA(0);
@@ -195,13 +244,11 @@ void setup() {
   });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
     if (total > 0) {
-      displayTextOTA(progress / (total / 100));
+      displayTextOTA(progress * 100U / total);
     }
   });
 
   initLightSensor();
-  outOfSyncTimer.start();
-  displayNotSyncedYet();
 
 #if defined(TOUCH_BUTTON_PIN)
   #if defined(ESP32)
@@ -214,18 +261,31 @@ void setup() {
   DEBUG_PRINT("SW version: %s", VERSION);
   DEBUG_PRINT("Timezone: %s", TIMEZONE);
   DEBUG_PRINT("NTP server: %s", NTP_SERVER);
-  DEBUG_PRINT("Starting NTP sync...");
-  configTzTime(TIMEZONE, NTP_SERVER);
-
 #if defined(ESP32)
-  sntp_set_time_sync_notification_cb(cbSyncTimeESP32);
+  sntp_set_time_sync_notification_cb([](struct timeval*) {
+    ntpSyncPending.store(true);
+  });
 #elif defined(ESP8266)
-  settimeofday_cb(cbSyncTimeESP8266);
+  settimeofday_cb([](bool fromSntp) {
+    if (fromSntp) {
+      ntpSyncPending.store(true);
+    }
+  });
 #endif
+  startWiFi();
 }
 
 void loop() {
-  ArduinoOTA.handle();
+  const bool wifiReady = serviceWiFi();
+  if (wifiReady) {
+    ArduinoOTA.handle();
+  }
+  if (ntpSyncPending.load()) {
+    ntpSyncPending.store(false);
+    timeIsSyncedToNTP = true;
+    outOfSyncTimer.start();
+    DEBUG_PRINT("NTP time synchronized to %s", NTP_SERVER);
+  }
 
 #if defined(TOUCH_BUTTON_PIN)
   if (digitalRead(TOUCH_BUTTON_PIN) == HIGH) {
@@ -245,7 +305,8 @@ void loop() {
   }
 #endif
 
-  if (mode != lastMode) {
+  const bool modeChanged = mode != lastMode;
+  if (modeChanged) {
     if (mode == MODE_NORMAL) {
       DEBUG_PRINT("Switching to normal mode");
       test_off();
@@ -268,27 +329,35 @@ void loop() {
     return;
   }
 
-  if (outOfSyncTimer.expired()) {
+  if (timeIsSyncedToNTP && outOfSyncTimer.expired()) {
     timeIsSyncedToNTP = false;
     DEBUG_PRINT("NTP time out of sync");
   };
 
+  const time_t currentTime = time(nullptr);
   tm rtcTime;
-  if (getLocalTime(&rtcTime)) {
-    time_t curTimeSeconds = mktime(&rtcTime);
-    if (lastTimeSeconds != curTimeSeconds) {  // every start of a new second
-      lastTimeSeconds = curTimeSeconds;
-      if (timeIsSyncedToNTP) {
-        displayTime(rtcTime, true);
-        halfSecondIndicator.start();
+  if (!localtime_r(&currentTime, &rtcTime) || rtcTime.tm_year <= 2016 - 1900) {
+    static bool shownNtpWait = false;
+    if (modeChanged || shownNtpWait != wifiReady) {
+      if (wifiReady) {
+        displayNotSyncedYet();
       } else {
-        // display time but without blinking dots
-        displayTime(rtcTime, false);
-      };
-    };
-  };
+        displayTextWiFi();
+      }
+      shownNtpWait = wifiReady;
+    }
+    return;
+  }
+
+  if (lastTimeSeconds != currentTime || modeChanged) {
+    lastTimeSeconds = currentTime;
+    displayTime(rtcTime, timeIsSyncedToNTP);
+    if (timeIsSyncedToNTP) {
+      halfSecondIndicator.start();
+    }
+  }
 
   if (halfSecondIndicator.expired()) {
     displayTime(rtcTime, false);
-  };
+  }
 }

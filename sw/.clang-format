@@ -1,4 +1,4 @@
-# 
+#
 # Styles:
 #  - LLVM A style complying with the LLVM coding standards
 #  - Google A style complying with Google’s C++ style guide
@@ -12,3 +12,17 @@ BasedOnStyle: Google
 IndentWidth: 2
 ColumnLimit: 160
 IndentPPDirectives: BeforeHash
+
+# Use braces and multiline bodies for control statements.
+InsertBraces: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+# Only empty function and lambda bodies may stay on one line.
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortLambdasOnASingleLine: Empty
+
+# Separate definitions and preserve a blank line between logical steps.
+SeparateDefinitionBlocks: Always
+MaxEmptyLinesToKeep: 1

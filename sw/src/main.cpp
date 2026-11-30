@@ -58,7 +58,9 @@ Timemark halfSecondIndicator(500 * MILLIS);
 Timemark outOfSyncTimer(6 * HOURS_TO_MILLIS);
 
 int lastButtonState = LOW;
+
 enum clock_mode_t { MODE_NORMAL, MODE_TEST, MODE_SCROLL_DIGITS };
+
 clock_mode_t mode = MODE_NORMAL;
 clock_mode_t lastMode = MODE_NORMAL;
 int modeScrollDigits_offset = 0;
@@ -91,12 +93,16 @@ void startWiFi() {
 }
 
 bool serviceWiFi() {
-  if (wifiManager.getConfigPortalActive()) wifiManager.process();
+  if (wifiManager.getConfigPortalActive()) {
+    wifiManager.process();
+  }
   const uint32_t now = millis();
   const bool ready = WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
   const auto change = wifiRetry.observe(now, ready);
   if (change == DeviceNetwork::WifiChange::READY) {
-    if (wifiManager.getConfigPortalActive()) wifiManager.stopConfigPortal();
+    if (wifiManager.getConfigPortalActive()) {
+      wifiManager.stopConfigPortal();
+    }
     wifiSetupHandled = true;
     ArduinoOTA.begin();
     configTzTime(TIMEZONE, NTP_SERVER);
@@ -111,7 +117,9 @@ bool serviceWiFi() {
       startWiFiSetup(60);
     } else if (wifiRetry.mayRetry(now)) {
       wifiRetry.started(now);
-      if (!WiFi.reconnect()) WiFi.begin();
+      if (!WiFi.reconnect()) {
+        WiFi.begin();
+      }
     }
   }
   return ready;
@@ -211,7 +219,9 @@ void setup() {
   if (!mx.begin()) {
     DEBUG_PRINT("MD_MAX72XX initialization failed");
     // halt the program
-    while (1) delay(1000);
+    while (1) {
+      delay(1000);
+    }
   };
 
   mx.control(MD_MAX72XX::INTENSITY, MAX_INTENSITY);
@@ -252,10 +262,14 @@ void setup() {
   DEBUG_PRINT("Timezone: %s", TIMEZONE);
   DEBUG_PRINT("NTP server: %s", NTP_SERVER);
 #if defined(ESP32)
-  sntp_set_time_sync_notification_cb([](struct timeval*) { ntpSyncPending.store(true); });
+  sntp_set_time_sync_notification_cb([](struct timeval*) {
+    ntpSyncPending.store(true);
+  });
 #elif defined(ESP8266)
   settimeofday_cb([](bool fromSntp) {
-    if (fromSntp) ntpSyncPending.store(true);
+    if (fromSntp) {
+      ntpSyncPending.store(true);
+    }
   });
 #endif
   startWiFi();
@@ -263,7 +277,9 @@ void setup() {
 
 void loop() {
   const bool wifiReady = serviceWiFi();
-  if (wifiReady) ArduinoOTA.handle();
+  if (wifiReady) {
+    ArduinoOTA.handle();
+  }
   if (ntpSyncPending.load()) {
     ntpSyncPending.store(false);
     timeIsSyncedToNTP = true;
@@ -323,8 +339,11 @@ void loop() {
   if (!localtime_r(&currentTime, &rtcTime) || rtcTime.tm_year <= 2016 - 1900) {
     static bool shownNtpWait = false;
     if (modeChanged || shownNtpWait != wifiReady) {
-      if (wifiReady) displayNotSyncedYet();
-      else displayTextWiFi();
+      if (wifiReady) {
+        displayNotSyncedYet();
+      } else {
+        displayTextWiFi();
+      }
       shownNtpWait = wifiReady;
     }
     return;
@@ -333,7 +352,9 @@ void loop() {
   if (lastTimeSeconds != currentTime || modeChanged) {
     lastTimeSeconds = currentTime;
     displayTime(rtcTime, timeIsSyncedToNTP);
-    if (timeIsSyncedToNTP) halfSecondIndicator.start();
+    if (timeIsSyncedToNTP) {
+      halfSecondIndicator.start();
+    }
   }
 
   if (halfSecondIndicator.expired()) {

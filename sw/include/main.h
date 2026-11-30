@@ -1,4 +1,4 @@
-#define VERSION "20240826.2"
+#define VERSION "20261130.1"
 
 #define MILLIS 1
 #define SECONDS_TO_MILLIS (1000 * MILLIS)
